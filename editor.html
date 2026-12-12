@@ -1092,35 +1092,37 @@ details.json[open] summary::before{content:"− "}
   var audioCtx = null, audioSrc = null, audioDest = null;
 
   function ensureAudio() {
-    if (!audioCtx) {
-      var AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return false;
-      audioCtx = new AC();
-      audioSrc = audioCtx.createMediaElementSource(video);
-      audioDest = audioCtx.createMediaStreamDestination();
-      audioSrc.connect(audioDest);
-      audioSrc.connect(audioCtx.destination);
-    }
-    if (audioCtx.state === 'suspended') audioCtx.resume().catch(function () {});
-    return true;
+    try {
+      if (!audioCtx) {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return false;
+        audioCtx = new AC();
+        audioSrc = audioCtx.createMediaElementSource(video);
+        audioDest = audioCtx.createMediaStreamDestination();
+        audioSrc.connect(audioDest);
+        audioSrc.connect(audioCtx.destination);
+      }
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(function () {});
+      return true;
+    } catch (e) { return false; }
   }
 
-  function pickMime() {
-    if (typeof MediaRecorder === 'undefined') return '';
+  function mimeCandidates() {
+    if (typeof MediaRecorder === 'undefined') return [];
     var list = [
       'video/mp4;codecs=avc1.640028,mp4a.40.2',
       'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
-      'video/mp4;codecs=h264,aac',
-      'video/mp4',
       'video/webm;codecs=vp9,opus',
       'video/webm;codecs=vp8,opus',
+      'video/mp4',
       'video/webm'
     ];
-    for (var i = 0; i < list.length; i++) {
-      try { if (MediaRecorder.isTypeSupported(list[i])) return list[i]; } catch (e) {}
-    }
-    return '';
+    return list.filter(function (m) {
+      try { return MediaRecorder.isTypeSupported(m); } catch (e) { return false; }
+    });
   }
+
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
   function waitSeek(t) {
     return new Promise(function (resolve) {
@@ -1130,6 +1132,45 @@ details.json[open] summary::before{content:"− "}
       video.addEventListener('seeked', fin);
       try { video.currentTime = t; } catch (e) { fin(); }
       setTimeout(fin, 1500);
+    });
+  }
+
+  // 이 브라우저가 '소리가 들어간 녹화'를 실제로 할 수 있는지 0.7초로 미리 확인한다.
+  function probeAudio(mime) {
+    return new Promise(function (resolve) {
+      var cc, ac, osc, dest, cs, stream, rec, got = 0, stopFlag = false;
+      var finish = function (ok) {
+        stopFlag = true;
+        try { if (rec && rec.state !== 'inactive') rec.stop(); } catch (e) {}
+        try { if (cs) cs.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+        try { if (dest) dest.stream.getAudioTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+        try { if (osc) { osc.stop(); } } catch (e) {}
+        try { if (ac) ac.close(); } catch (e) {}
+        resolve(ok);
+      };
+      try {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return finish(false);
+        cc = document.createElement('canvas'); cc.width = 128; cc.height = 128;
+        var g = cc.getContext('2d');
+        ac = new AC();
+        osc = ac.createOscillator();
+        dest = ac.createMediaStreamDestination();
+        osc.connect(dest); osc.start();
+        var loop = function () {
+          if (stopFlag) return;
+          g.fillStyle = '#000'; g.fillRect(0, 0, 128, 128);
+          requestAnimationFrame(loop);
+        };
+        loop();
+        cs = cc.captureStream(20);
+        stream = new MediaStream(cs.getVideoTracks().concat(dest.stream.getAudioTracks()));
+        rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 400000 });
+        rec.ondataavailable = function (e) { if (e.data && e.data.size) got += e.data.size; };
+        rec.onerror = function () { finish(false); };
+        rec.start(200);
+        setTimeout(function () { finish(got > 0); }, 900);
+      } catch (e) { finish(false); }
     });
   }
 
@@ -1150,19 +1191,91 @@ details.json[open] summary::before{content:"− "}
     toast('그만 만들게요');
   });
 
+  // 한 번 녹화한다. withAudio=false면 소리 없이.
+  function recordOnce(mime, withAudio, bitrate, total) {
+    return new Promise(function (resolve) {
+      var canvasStream = null, stream = null, rec = null;
+      var progressTimer = null, cutWatch = null;
+      var chunks = [], recError = null;
+
+      var clean = function () {
+        if (progressTimer) clearInterval(progressTimer);
+        if (cutWatch) clearInterval(cutWatch);
+        try { if (rec && rec.state !== 'inactive') rec.stop(); } catch (e) {}
+        try { if (stream) stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+        try { if (canvasStream) canvasStream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+        endedResolve = null;
+      };
+
+      (async function () {
+        try {
+          video.pause();
+          await waitSeek(skipFrom(0));
+          await sleep(140);
+          drawScene();
+
+          var hasAudio = false;
+          if (withAudio) hasAudio = ensureAudio();
+
+          canvasStream = preview.captureStream(30);
+          var tracks = canvasStream.getVideoTracks().slice();
+          if (hasAudio && audioDest) tracks = tracks.concat(audioDest.stream.getAudioTracks());
+          stream = new MediaStream(tracks);
+
+          rec = new MediaRecorder(stream, {
+            mimeType: mime, videoBitsPerSecond: bitrate, audioBitsPerSecond: 128000
+          });
+          rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+          rec.onerror = function (e) { recError = (e.error && e.error.name) || 'error'; };
+
+          var stopped = new Promise(function (r) { rec.onstop = r; });
+          var endedP = new Promise(function (r) { endedResolve = r; });
+
+          rec.start(1000);
+
+          progressTimer = setInterval(function () {
+            var t = nowTime();
+            var done = Math.max(0, t - cutsBefore(t));
+            var pct = clamp(done / total, 0, 1);
+            els.progFill.style.width = (pct * 100).toFixed(1) + '%';
+            els.progTxt.textContent = Math.round(pct * 100) + '% · 남은 시간 약 ' + Math.max(0, Math.ceil(total - done)) + '초';
+            els.exportVideo.textContent = '만드는 중… ' + Math.round(pct * 100) + '%';
+          }, 250);
+
+          cutWatch = setInterval(function () {
+            if (!state.applyCuts) return;
+            var t = nowTime();
+            var nxt = skipFrom(t);
+            if (nxt > t + 0.01) { try { video.currentTime = nxt; } catch (e) {} }
+          }, 60);
+
+          await video.play();
+          await Promise.race([endedP, sleep((state.duration + 8) * 1000)]);
+
+          if (rec.state !== 'inactive') rec.stop();
+          await stopped;
+          video.pause();
+
+          var blob = new Blob(chunks, { type: mime.split(';')[0] });
+          clean();
+          resolve({ blob: blob.size ? blob : null, error: recError, cancelled: state.cancelled });
+        } catch (err) {
+          clean();
+          resolve({ blob: null, error: (err && err.message) || 'error', cancelled: state.cancelled });
+        }
+      })();
+    });
+  }
+
   async function startExport() {
     if (state.exporting) return;
     if (!video.videoWidth || !state.duration) { toast('먼저 영상을 올려 주세요'); return; }
-    var mime = pickMime();
-    if (!mime) {
-      toast('이 브라우저에서는 영상 녹화를 지원하지 않아요. 크롬에서 해 주세요');
+    if (typeof preview.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
+      toast('이 브라우저에서는 영상 녹화를 지원하지 않아요. 컴퓨터 크롬에서 해 주세요');
       return;
     }
-    if (typeof preview.captureStream !== 'function') {
-      toast('이 브라우저에서는 미리보기 녹화를 지원하지 않아요. 크롬에서 해 주세요');
-      return;
-    }
-    if (!AudioContextSupported()) toast('브라우저가 소리를 담지 못할 수 있어요 — 영상에 소리가 없을 수 있어요');
+    var cands = mimeCandidates();
+    if (!cands.length) { toast('이 브라우저에서는 영상 녹화를 지원하지 않아요. 컴퓨터 크롬에서 해 주세요'); return; }
 
     state.cancelled = false;
     els.result.classList.remove('show');
@@ -1170,116 +1283,96 @@ details.json[open] summary::before{content:"− "}
     els.progWrap.hidden = false;
     els.progTxt.hidden = false;
     els.progFill.style.width = '0%';
-    els.progTxt.textContent = '준비하는 중…';
-
-    var duration = state.duration;
-    var total = Math.max(0.1, duration - totalCut());
-    var bitrate = Number(els.quality.value) || 4000000;
-
-    var rec = null, chunks = [], canvasStream = null, stream = null;
+    els.progTxt.textContent = '소리를 담을 수 있는지 확인하는 중…';
 
     try {
       await document.fonts.ready;
       await document.fonts.load('400 42px "Noto Sans KR"', '토순이가 자막을 확인해요').catch(function () {});
+    } catch (e) {}
 
-      video.pause();
-      var startAt = skipFrom(0);
-      await waitSeek(startAt);
-      await new Promise(function (r) { setTimeout(r, 140); });
-      drawScene();
+    var total = Math.max(0.1, state.duration - totalCut());
+    var bitrate = Number(els.quality.value) || 4000000;
 
-      var hasAudio = ensureAudio();
+    // 소리가 들어간 녹화가 되는 형식을 먼저 찾는다 (mp4 → webm 순).
+    var mime = null, withAudio = false;
+    var probeList = cands.slice(0, 3);
+    for (var i = 0; i < probeList.length; i++) {
+      els.progTxt.textContent = '소리 확인 중… (' + (i + 1) + '/' + probeList.length + ')';
+      if (await probeAudio(probeList[i])) { mime = probeList[i], withAudio = true; break; }
+      if (state.cancelled) break;
+    }
+    if (!mime) { mime = cands[0]; withAudio = false; }
 
-      canvasStream = preview.captureStream(30);
-      var tracks = canvasStream.getVideoTracks().slice();
-      if (hasAudio && audioDest) tracks = tracks.concat(audioDest.stream.getAudioTracks());
-      stream = new MediaStream(tracks);
+    var attemptAudio = withAudio;
+    var out = null;
 
-      rec = new MediaRecorder(stream, {
-        mimeType: mime,
-        videoBitsPerSecond: bitrate,
-        audioBitsPerSecond: 128000
-      });
-      rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+    for (var round = 0; round < 2; round++) {
+      els.progTxt.textContent = '영상을 만드는 중…';
+      out = await recordOnce(mime, attemptAudio, bitrate, total);
+      if (out.cancelled) break;
+      if (out.blob) break;
+      // 소리 때문에 실패했으면 소리 없이 한 번 더
+      if (attemptAudio && round === 0) {
+        attemptAudio = false;
+        toast('이 브라우저가 소리를 담지 못해서, 소리 없이 한 번 더 만들게요');
+        continue;
+      }
+      // 형식 문제였으면 webm으로 한 번 더
+      if (round === 0 && cands.length > 1) {
+        for (var k = 0; k < cands.length; k++) {
+          if (/webm/.test(cands[k])) { mime = cands[k]; break; }
+        }
+        continue;
+      }
+      break;
+    }
 
-      var stopped = new Promise(function (res) { rec.onstop = res; });
-      rec.start(1000);
-
-      var endedP = new Promise(function (res) { endedResolve = res; });
-      await video.play();
-
-      var progressTimer = setInterval(function () {
-        var t = nowTime();
-        var done = Math.max(0, t - cutsBefore(t));
-        var pct = clamp(done / total, 0, 1);
-        els.progFill.style.width = (pct * 100).toFixed(1) + '%';
-        els.progTxt.textContent = Math.round(pct * 100) + '% · 남은 시간 약 ' + Math.max(0, Math.ceil(total - done)) + '초';
-        els.exportVideo.textContent = '만드는 중… ' + Math.round(pct * 100) + '%';
-      }, 250);
-
-      // 컷 구간 건너뛰기 (내보내는 동안만)
-      var cutWatch = setInterval(function () {
-        if (!state.applyCuts) return;
-        var t = nowTime();
-        var nxt = skipFrom(t);
-        if (nxt > t + 0.01) { try { video.currentTime = nxt; } catch (e) {} }
-      }, 60);
-
-      await Promise.race([endedP, new Promise(function (res) { setTimeout(res, (duration + 8) * 1000); })]);
-      clearInterval(progressTimer);
-      clearInterval(cutWatch);
-
-      if (rec.state !== 'inactive') rec.stop();
-      await stopped;
-      video.pause();
-
-      if (state.cancelled) {
+    try {
+      if (!out || out.cancelled) {
         els.progTxt.textContent = '멈췄어요';
+        return;
+      }
+      if (!out.blob) {
+        els.progTxt.textContent = '만들지 못했어요';
+        toast('영상을 만들지 못했어요' + (out.error ? ' (' + out.error + ')' : '') + ' — 자막 JSON으로 저장해 피클에게 보내 주세요');
         return;
       }
 
       var type = mime.split(';')[0];
-      var blob = new Blob(chunks, { type: type });
-      if (!blob.size) { toast('영상이 비어 있어요 — 다시 한 번 시도해 주세요'); return; }
       var ext = /mp4/.test(type) ? 'mp4' : 'webm';
       var name = 'tosooni-edit-' + stamp() + '.' + ext;
-      var url = downloadBlob(blob, name, true);
+      var url = downloadBlob(out.blob, name, true);
 
       els.progFill.style.width = '100%';
-      els.progTxt.textContent = '완성! ' + fmtBytes(blob.size) + ' · ' + fmtClock(outDuration());
+      els.progTxt.textContent = '완성! ' + fmtBytes(out.blob.size) + ' · ' + fmtClock(outDuration()) +
+        (attemptAudio ? '' : ' · 소리 없음');
 
       els.result.classList.add('show');
       els.resultVideo.src = url;
       els.resultName.textContent = name;
-      els.resultMeta.textContent = fmtBytes(blob.size) + ' · ' + fmtClock(outDuration()) + ' · ' +
-        (ext === 'mp4' ? 'MP4' : 'WebM') + ' · ' + Math.round(bitrate / 1000000) + 'Mbps';
+      els.resultMeta.textContent = fmtBytes(out.blob.size) + ' · ' + fmtClock(outDuration()) + ' · ' +
+        (ext === 'mp4' ? 'MP4' : 'WebM') + ' · ' + Math.round(bitrate / 1000000) + 'Mbps' +
+        (attemptAudio ? ' · 소리 포함' : ' · 소리 없음');
       els.resultLink.href = url;
       els.resultLink.download = name;
-      toast('영상을 만들었어요 — 내려받기 폴더를 확인해 주세요');
-    } catch (err) {
-      toast('만들다가 멈췄어요: ' + (err && err.message ? err.message : '알 수 없는 오류'));
-      els.progTxt.textContent = '중간에 멈췄어요';
+
+      if (attemptAudio) toast('영상을 만들었어요 — 내려받기 폴더를 확인해 주세요');
+      else toast('소리 없이 만들었어요 — 이 브라우저가 소리 녹음을 못 해요. 자막 JSON을 함께 보내면 소리까지 살려 드려요');
     } finally {
-      if (rec && rec.state !== 'inactive') { try { rec.stop(); } catch (e) {} }
-      if (stream) stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
-      if (canvasStream) canvasStream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
-      endedResolve = null;
       setBusy(false);
     }
   }
 
-  function AudioContextSupported() { return !!(window.AudioContext || window.webkitAudioContext); }
-
   /* ── 첫 화면 ──────────────────────────────────────── */
   function supportLine() {
-    var mime = pickMime();
-    if (!mime) {
+    var cands = mimeCandidates();
+    if (!cands.length) {
       els.supportNote.textContent = '이 브라우저는 영상 녹화를 지원하지 않아 보여요. 컴퓨터 크롬에서 열어 주세요(자막 JSON 저장은 여기서도 돼요).';
       els.codecNote.textContent = '녹화 미지원';
       return;
     }
-    var kind = /mp4/.test(mime) ? 'MP4' : 'WebM';
-    els.supportNote.textContent = '지금 브라우저는 ' + kind + '로 만들어요. 컴퓨터 크롬·사파리에서 가장 잘 돌아가요. 만드는 동안에는 이 탭을 화면에 띄워 두고, 휴대폰은 충전기를 꽂아 두면 좋아요(영상 길이만큼 걸려요).';
+    var kind = /mp4/.test(cands[0]) ? 'MP4' : 'WebM';
+    els.supportNote.textContent = '지금 브라우저는 ' + kind + '로 만들어요. 소리는 만들기 전에 담을 수 있는지 먼저 확인해요. 컴퓨터 크롬·사파리에서 가장 잘 돌아가고, 만드는 동안에는 이 탭을 화면에 띄워 두세요(영상 길이만큼 걸려요).';
     els.codecNote.textContent = kind + ' · 1080×1920';
   }
   supportLine();
