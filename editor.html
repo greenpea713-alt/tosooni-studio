@@ -527,6 +527,10 @@ details.json[open] summary::before{content:"− "}
   var textLayer = document.createElement('canvas');
   textLayer.width = W; textLayer.height = H;
   var tctx = textLayer.getContext('2d');
+  var frameCache = document.createElement('canvas');
+  frameCache.width = W; frameCache.height = H;
+  var fctx = frameCache.getContext('2d');
+  var haveFrame = false;
   var layerKey = '';
   var layerDirty = 0;   // 자막·워터마크를 고칠 때마다 1씩 올린다
 
@@ -554,12 +558,21 @@ details.json[open] summary::before{content:"− "}
     ctx.fillStyle = '#F7F3EC';
     ctx.fillRect(0, 0, W, H);
 
+    var drew = false;
     if (video.readyState >= 2 && video.videoWidth) {
       var vw = video.videoWidth, vh = video.videoHeight;
       var s = Math.min(W / vw, H / vh);
       var dw = vw * s, dh = vh * s;
-      try { ctx.drawImage(video, (W - dw) / 2, (H - dh) / 2, dw, dh); } catch (e) {}
+      try {
+        ctx.drawImage(video, (W - dw) / 2, (H - dh) / 2, dw, dh);
+        fctx.clearRect(0, 0, W, H);
+        fctx.drawImage(video, (W - dw) / 2, (H - dh) / 2, dw, dh);
+        haveFrame = true;
+        drew = true;
+      } catch (e) {}
     }
+    // 컷으로 건너뛰는 동안 잠깐 프레임이 비는데, 그때는 크림색 대신 마지막 화면을 그대로 붙잡는다.
+    if (!drew && haveFrame) ctx.drawImage(frameCache, 0, 0);
 
     renderTextLayer(nowTime());
     ctx.drawImage(textLayer, 0, 0);
@@ -631,6 +644,7 @@ details.json[open] summary::before{content:"− "}
     if (videoURL) URL.revokeObjectURL(videoURL);
     videoURL = URL.createObjectURL(file);
     state.videoName = file.name;
+    haveFrame = false;
     els.videoName.textContent = file.name;
     els.videoLine.hidden = false;
     els.result.classList.remove('show');
@@ -1231,7 +1245,10 @@ details.json[open] summary::before{content:"− "}
           var stopped = new Promise(function (r) { rec.onstop = r; });
           var endedP = new Promise(function (r) { endedResolve = r; });
 
-          rec.start(1000);
+          // 재생을 먼저 시작하고, 첫 프레임이 올라온 뒤에 녹화를 켜서 앞머리 빈 구간이 없게 한다.
+          await video.play();
+          await new Promise(function (r) { requestAnimationFrame(function () { requestAnimationFrame(r); }); });
+          if (rec.state === 'inactive') rec.start(1000);
 
           progressTimer = setInterval(function () {
             var t = nowTime();
@@ -1249,11 +1266,10 @@ details.json[open] summary::before{content:"− "}
             if (nxt > t + 0.01) { try { video.currentTime = nxt; } catch (e) {} }
           }, 60);
 
-          await video.play();
           await Promise.race([endedP, sleep((state.duration + 8) * 1000)]);
 
           if (rec.state !== 'inactive') rec.stop();
-          await stopped;
+          await Promise.race([stopped, sleep(4000)]);
           video.pause();
 
           var blob = new Blob(chunks, { type: mime.split(';')[0] });
@@ -1372,7 +1388,7 @@ details.json[open] summary::before{content:"− "}
       return;
     }
     var kind = /mp4/.test(cands[0]) ? 'MP4' : 'WebM';
-    els.supportNote.textContent = '지금 브라우저는 ' + kind + '로 만들어요. 소리는 만들기 전에 담을 수 있는지 먼저 확인해요. 컴퓨터 크롬·사파리에서 가장 잘 돌아가고, 만드는 동안에는 이 탭을 화면에 띄워 두세요(영상 길이만큼 걸려요).';
+    els.supportNote.textContent = '지금 브라우저는 보통 ' + kind + '로 만들어요. 만들기 전에 소리를 담을 수 있는 형식을 먼저 확인해요(마지막에 어떤 형식·소리 여부로 만들었는지 보여 줘요). WebM으로 만들면 아이폰 사진 앱에는 저장되지 않을 수 있어요 — 그럴 땐 맥·PC 크롬에서 MP4로 만들거나, 영상과 JSON을 피클에게 보내 주세요. 만드는 동안에는 이 탭을 화면에 띄워 두세요(영상 길이만큼 걸려요).';
     els.codecNote.textContent = kind + ' · 1080×1920';
   }
   supportLine();
