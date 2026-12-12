@@ -1300,6 +1300,9 @@ details.json[open] summary::before{content:"− "}
     els.progFill.style.width = '0%';
     els.progTxt.textContent = '소리를 담을 수 있는지 확인하는 중…';
 
+    // 사파리·아이폰은 '누른 직후'에만 소리 있는 재생을 허용한다. 확인하는 동안 미리 한 번 재생해 둔다.
+    if (video.paused) { try { await video.play(); } catch (e) {} }
+
     try {
       await document.fonts.ready;
       await document.fonts.load('400 42px "Noto Sans KR"', '토순이가 자막을 확인해요').catch(function () {});
@@ -1386,9 +1389,8 @@ details.json[open] summary::before{content:"− "}
       els.codecNote.textContent = '녹화 미지원';
       return;
     }
-    var kind = /mp4/.test(cands[0]) ? 'MP4' : 'WebM';
-    els.supportNote.textContent = '지금 브라우저는 보통 ' + kind + '로 만들어요. 만들기 전에 소리를 담을 수 있는 형식을 먼저 확인해요(마지막에 어떤 형식·소리 여부로 만들었는지 보여 줘요). WebM으로 만들면 아이폰 사진 앱에는 저장되지 않을 수 있어요 — 그럴 땐 맥·PC 크롬에서 MP4로 만들거나, 영상과 JSON을 피클에게 보내 주세요. 만드는 동안에는 이 탭을 화면에 띄워 두세요(영상 길이만큼 걸려요).';
-    els.codecNote.textContent = kind + ' · 1080×1920';
+    els.supportNote.textContent = '만들기 전에 소리를 담을 수 있는 형식을 먼저 확인해요(MP4 → WebM 순). 마지막에 어떤 형식·소리 여부로 만들었는지 보여 줘요. WebM으로 만들면 아이폰 사진 앱에는 저장되지 않을 수 있어요 — 그럴 땐 맥·PC 크롬에서 MP4로 만들거나, 영상과 JSON을 피클에게 보내 주세요. 만드는 동안에는 이 탭을 화면에 띄워 두세요(영상 길이만큼 걸려요).';
+    els.codecNote.textContent = '1080×1920';
   }
   supportLine();
 
