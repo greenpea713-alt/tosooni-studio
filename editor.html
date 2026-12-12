@@ -1208,12 +1208,13 @@ details.json[open] summary::before{content:"− "}
   function recordOnce(mime, withAudio, bitrate, total) {
     return new Promise(function (resolve) {
       var canvasStream = null, stream = null, rec = null;
-      var progressTimer = null, cutWatch = null;
+      var progressTimer = null, cutWatch = null, stopFrameLoop = null;
       var chunks = [], recError = null;
 
       var clean = function () {
         if (progressTimer) clearInterval(progressTimer);
         if (cutWatch) clearInterval(cutWatch);
+        if (stopFrameLoop) { try { stopFrameLoop(); } catch (e) {} }
         try { if (rec && rec.state !== 'inactive') rec.stop(); } catch (e) {}
         try { if (stream) stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
         try { if (canvasStream) canvasStream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
@@ -1248,6 +1249,21 @@ details.json[open] summary::before{content:"− "}
           await video.play();
           await new Promise(function (r) { requestAnimationFrame(function () { requestAnimationFrame(r); }); });
           if (rec.state === 'inactive') rec.start(1000);
+
+          // 영상 프레임이 새로 들어올 때마다 한 장씩 그린다(느린 기기에서 프레임이 덜 빠지도록).
+          var rvfcOn = true, rvfcId = null;
+          var onVideoFrame = function () {
+            if (!rvfcOn) return;
+            drawScene();
+            rvfcId = video.requestVideoFrameCallback(onVideoFrame);
+          };
+          if (typeof video.requestVideoFrameCallback === 'function') rvfcId = video.requestVideoFrameCallback(onVideoFrame);
+          stopFrameLoop = function () {
+            rvfcOn = false;
+            if (rvfcId != null && typeof video.cancelVideoFrameCallback === 'function') {
+              try { video.cancelVideoFrameCallback(rvfcId); } catch (e) {}
+            }
+          };
 
           progressTimer = setInterval(function () {
             var t = nowTime();
