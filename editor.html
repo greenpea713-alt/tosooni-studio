@@ -278,8 +278,7 @@ details.json[open] summary::before{content:"− "}
         <input type="checkbox" id="applyCuts" checked style="accent-color:var(--ink2)">
         <span>미리보기·내보내기에 컷 적용</span>
       </label>
-      <p class="note">컷은 말 그대로 <b>건너뛰기</b>예요. 잘라 붙이고 이어지는 지점에서 한두 프레임 툭 끊길 수 있어요.</p>
-    </section>
+      <p class="note">컷은 말 그대로 <b>건너뛰기</b>예요. 잘라 붙이고 이어지는 지점에서 한두 프레임 툭 끊길 수 있어요. 결과 길이는 어림값이라 만들어진 영상이 조금 더 길 수 있어요.</p>    </section>
 
     <!-- 4. 내보내기 -->
     <section class="card" aria-label="내보내기">
@@ -551,7 +550,7 @@ details.json[open] summary::before{content:"− "}
     if (state.watermark) drawWatermark(tctx);
   }
 
-  function invalidateText() { layerDirty++; }
+  function invalidateText() { layerDirty++; refreshJsonBox(); }
 
   function drawScene() {
     ctx.clearRect(0, 0, W, H);
@@ -597,7 +596,7 @@ details.json[open] summary::before{content:"− "}
     els.tTotal.textContent = fmtClock(d);
     if (!els.scrub.disabled) els.scrub.value = d ? String(Math.round((t / d) * 1000)) : '0';
     els.tlHead.style.left = (d ? (t / d) * 100 : 0) + '%';
-    var outLabel = '· 결과 <b>' + fmtClock(outDuration()) + '</b>';
+    var outLabel = '· 결과 ≈ <b>' + fmtClock(outDuration()) + '</b>';
     if (outLabel !== lastOutLabel) { lastOutLabel = outLabel; els.outLen.innerHTML = outLabel; }
 
     if (Math.abs(t - lastTimeUI) > 0.02) {
