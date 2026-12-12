@@ -62,6 +62,7 @@ https://tosooni-studio.vercel.app
 
 ## 파일
 - `index.html`, `style.css`, `app.js`: 앱 전체 (빌드 과정 없음)
+- `editor.html`: **자막·컷 빠른 편집기** (`/editor.html`). 영상(MP4)과 자막 JSON(`{ watermark, subtitles:[{id,start,end,text,y,size}] }`)을 올려 자막 문구·시간·높이·크기와 간단한 컷(건너뛰기) 구간을 브라우저에서 바로 고치고, 캔버스 녹화로 영상(MP4/WebM)이나 자막 JSON으로 내보낸다. 한 파일 안에 다 들어 있어 `app.js`·`style.css`와 서로 간섭하지 않는다.
 - `studio-ui.js`: 카드 쇼츠 설정과 미리보기 위 제목·자막 바로 고치기. (맨 위 프리셋·말풍선은 뺐어요. 가로·세로는 앱이 알아서 정해요.) `app.js`는 건드리지 않고 이미 있는 버튼을 눌러 주기만 해요. (당근 커서는 `style.css` 안의 SVG 데이터 URL, 어디서나 당근)
 - `assets/`: 오프닝, 초록 타이틀 카드, 테두리, 잎 전환(블루스크린), 쇼츠 엔딩
 - `vendor/ffmpeg/`: 소리 다듬기와 형식 변환용 ffmpeg.wasm (필요할 때만 불러옴)
